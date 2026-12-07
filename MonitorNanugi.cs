@@ -347,7 +347,7 @@ namespace MonitorNanugi
         public float Scale;
         public POINT WorkspaceOffset;
 
-        public static SplitLayout Compute(string device)
+        public static SplitLayout Compute(string device, bool allowOwnBar)
         {
             List<MonitorDesc> all = Monitors.All();
             if (all.Count == 0) return null;
@@ -390,7 +390,8 @@ namespace MonitorNanugi
             {
                 L.RegionWork[i] = RECT.Intersect(L.Regions[i], L.Work);
                 // Windows 작업표시줄이 닿지 않는 영역에만 자체 작업표시줄을 둔다
-                L.HasOwnBar[i] = winBarVisible && L.RegionWork[i].Same(L.Regions[i]);
+                // (이 모니터에 Windows 작업표시줄이 없으면 Work == Mon 이 되어 어느 영역에도 만들지 않는다)
+                L.HasOwnBar[i] = allowOwnBar && winBarVisible && L.RegionWork[i].Same(L.Regions[i]);
                 if (L.HasOwnBar[i])
                 {
                     RECT r = L.Regions[i];
@@ -423,6 +424,7 @@ namespace MonitorNanugi
         public bool Enabled = true;
         public string Monitor = "";
         public bool SnapOnCross = true;       // 다른 영역으로 끌어 놓으면 그 영역에 최대화
+        public bool OwnTaskbar = true;        // 자체 작업표시줄: 켜기 = 자동(조건이 맞으면 표시), 끄기 = 항상 숨김
         public double RestoreRatio = 0.5;     // 스냅으로 최대화된 창의 복원 크기 (영역 대비 비율)
         public List<string> Pinned = new List<string>();
         // 고정 앱의 실행 대상 (일반 앱은 exe 자체, 스토어 앱은 shell:AppsFolder\AUMID)
@@ -455,6 +457,7 @@ namespace MonitorNanugi
                         if (k == "enabled") c.Enabled = v == "1" || v.ToLowerInvariant() == "true";
                         else if (k == "monitor") c.Monitor = v;
                         else if (k == "snap_on_cross") c.SnapOnCross = v == "1" || v.ToLowerInvariant() == "true";
+                        else if (k == "own_taskbar") c.OwnTaskbar = v == "1" || v.ToLowerInvariant() == "true";
                         else if (k == "restore_ratio")
                         {
                             double d;
@@ -488,6 +491,8 @@ namespace MonitorNanugi
                 lines.Add("monitor=" + Monitor);
                 lines.Add("# 창을 다른 영역으로 끌어 놓으면 그 영역에 최대화 (Shift를 누른 채 끌면 해제)");
                 lines.Add("snap_on_cross=" + (SnapOnCross ? "1" : "0"));
+                lines.Add("# 자체 작업표시줄 (1: Windows 작업표시줄이 닿지 않는 영역에 자동 표시, 0: 항상 숨김)");
+                lines.Add("own_taskbar=" + (OwnTaskbar ? "1" : "0"));
                 lines.Add("# 스냅으로 최대화된 창을 복원할 때 크기 (영역 대비 비율, 0.2~1.0)");
                 lines.Add("restore_ratio=" + RestoreRatio.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 foreach (string p in Pinned)
@@ -1094,7 +1099,7 @@ namespace MonitorNanugi
 
         void Enable(bool notify)
         {
-            layout = SplitLayout.Compute(cfg.Monitor);
+            layout = SplitLayout.Compute(cfg.Monitor, cfg.OwnTaskbar);
             if (layout == null) return;
             enabled = true;
             cfg.Enabled = true; cfg.Save();
@@ -1168,11 +1173,34 @@ namespace MonitorNanugi
         void Relayout()
         {
             if (!enabled) return;
-            layout = SplitLayout.Compute(cfg.Monitor);
-            if (layout == null) return;
+            SplitLayout old = layout;
+            SplitLayout next = SplitLayout.Compute(cfg.Monitor, cfg.OwnTaskbar);
+            if (next == null) return;
+
+            // 이전 배치의 영역에 맞춰져 있던 창(진짜·가짜 최대화)은 같은 영역의 새 크기로 옮긴다
+            List<KeyValuePair<IntPtr, int>> moves = new List<KeyValuePair<IntPtr, int>>();
+            if (old != null && old.Monitor.Device == next.Monitor.Device)
+            {
+                foreach (IntPtr h in TopWindows())
+                {
+                    if (!Win.IsManageable(h) || W.IsIconic(h) || !OnTarget(h)) continue;
+                    if (!W.IsZoomed(h) && !fakeRegion.ContainsKey(h)) continue;
+                    int i = MatchedRegion(Win.Frame(h));
+                    if (i >= 0) moves.Add(new KeyValuePair<IntPtr, int>(h, i));
+                }
+            }
+
+            layout = next;
             ApplyBars();
+            HashSet<IntPtr> moved = new HashSet<IntPtr>();
+            foreach (KeyValuePair<IntPtr, int> m in moves)
+            {
+                PlaceFrame(m.Key, layout.RegionWork[m.Value]);
+                if (fakeRegion.ContainsKey(m.Key)) fakeRegion[m.Key] = m.Value;
+                moved.Add(m.Key);
+            }
             foreach (IntPtr h in TopWindows())
-                if (W.IsZoomed(h) && Win.IsManageable(h) && OnTarget(h)) AdjustMaximized(h, -1);
+                if (!moved.Contains(h) && W.IsZoomed(h) && Win.IsManageable(h) && OnTarget(h)) AdjustMaximized(h, -1);
         }
 
         void Shutdown()
@@ -1790,6 +1818,7 @@ namespace MonitorNanugi
         {
             ContextMenuStrip cm = tray.ContextMenuStrip;
             cm.Items.Clear();
+            cm.ShowItemToolTips = true;
 
             ToolStripMenuItem toggle = new ToolStripMenuItem(enabled ? "분할 끄기" : "분할 켜기");
             toggle.Font = new Font(toggle.Font, FontStyle.Bold);
@@ -1816,6 +1845,23 @@ namespace MonitorNanugi
             snap.Checked = cfg.SnapOnCross;
             snap.Click += delegate { cfg.SnapOnCross = !cfg.SnapOnCross; cfg.Save(); };
             cm.Items.Add(snap);
+
+            ToolStripMenuItem bar = new ToolStripMenuItem("자체 작업표시줄 표시");
+            bar.Checked = cfg.OwnTaskbar;
+            bar.ToolTipText =
+                "켜기: Windows 작업표시줄이 닿지 않는 영역에 자동으로 표시합니다.\n" +
+                "  · 세로 모니터(작업표시줄 아래): 위쪽 영역에 표시\n" +
+                "  · 가로 모니터: 두 영역 모두 Windows 작업표시줄을 같이 쓰므로 표시 안 함\n" +
+                "  · 이 모니터에 Windows 작업표시줄이 없으면 표시 안 함\n" +
+                "    (예: '모든 디스플레이에 작업 표시줄 표시'를 끈 보조 모니터, 작업표시줄 자동 숨김)\n" +
+                "끄기: 조건이 맞아도 표시하지 않고, 그 영역도 화면 끝까지 최대화합니다.";
+            bar.Click += delegate
+            {
+                cfg.OwnTaskbar = !cfg.OwnTaskbar;
+                cfg.Save();
+                Relayout();
+            };
+            cm.Items.Add(bar);
 
             ToolStripMenuItem autostart = new ToolStripMenuItem("Windows 시작 시 자동 실행");
             autostart.Checked = AutoStart;
