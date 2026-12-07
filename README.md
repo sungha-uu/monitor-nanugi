@@ -1,4 +1,4 @@
-# 모니터 나누기 (MonitorSplit)
+# 모니터 나누기 (MonitorNanugi)
 
 모니터 하나를 두 영역으로 나눠 **두 대의 모니터처럼** 쓰게 해 주는 Windows 프로그램입니다. 세로 모니터는 위/아래로, 가로 모니터는 좌/우로 나눕니다.
 
@@ -9,10 +9,10 @@
 
 ## 다운로드 및 설치
 
-1. [Releases](../../releases/latest)에서 `MonitorSplit_Setup.zip`을 받습니다.
+1. [Releases](../../releases/latest)에서 `MonitorNanugi_Setup.zip`을 받습니다.
 2. 압축을 풀고 `설치.cmd`를 더블클릭합니다.
    - 서명되지 않은 프로그램이라 Windows "PC 보호" 창이 뜰 수 있습니다. "추가 정보"를 누른 뒤 "실행"을 누르세요.
-   - 관리자 권한 없이 현재 사용자 계정에만 설치됩니다(`%LOCALAPPDATA%\Programs\MonitorSplit`).
+   - 관리자 권한 없이 현재 사용자 계정에만 설치됩니다(`%LOCALAPPDATA%\Programs\MonitorNanugi`).
 3. 제거는 설치 폴더의 `제거.cmd`로 합니다.
 
 ## 사용법
@@ -26,7 +26,7 @@
 | 트레이 메뉴 | 대상 모니터 선택, 끌기 스냅 켜고 끄기, 자동 실행, 설정 폴더, 종료 |
 
 - 끌어서 최대화한 창을 복원하면 영역 정중앙에 절반 크기로 놓입니다.
-- 설정 파일은 `%APPDATA%\MonitorSplit\settings.ini`입니다.
+- 설정 파일은 `%APPDATA%\MonitorNanugi\settings.ini`입니다.
   - `restore_ratio`: 복원할 때의 크기 비율(기본 0.5)
   - `snap_on_cross`: 끌기 스냅 사용 여부(기본 1)
 
@@ -35,8 +35,8 @@
 Windows에 기본으로 들어 있는 .NET Framework 4 C# 컴파일러만 사용하므로 별도 설치가 필요 없습니다.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1          # bin\MonitorSplit.exe
-powershell -ExecutionPolicy Bypass -File make_package.ps1   # dist\MonitorSplit_Setup.zip
+powershell -ExecutionPolicy Bypass -File build.ps1          # bin\MonitorNanugi.exe
+powershell -ExecutionPolicy Bypass -File make_package.ps1   # dist\MonitorNanugi_Setup.zip
 ```
 
 ## 동작 원리

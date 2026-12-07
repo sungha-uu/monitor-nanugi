@@ -1,4 +1,4 @@
-모니터 분할 (MonitorSplit)
+모니터 나누기 (MonitorNanugi)
 ==========================
 
 모니터 하나를 두 영역(세로 모니터는 위/아래, 가로 모니터는 좌/우)으로 나눠
@@ -25,12 +25,12 @@
   Windows 시작 시 자동 실행, 설정 폴더 열기, 종료
 
 [설정 파일]
-%APPDATA%\MonitorSplit\settings.ini
+%APPDATA%\MonitorNanugi\settings.ini
 - restore_ratio=0.5  : 스냅 후 복원할 때 크기 (영역 대비 비율)
 - snap_on_cross=1    : 끌어서 다른 영역에 최대화 기능 (0이면 끔)
 
 [제거]
-설치 폴더(%LOCALAPPDATA%\Programs\MonitorSplit)의 "제거.cmd"를 실행합니다.
+설치 폴더(%LOCALAPPDATA%\Programs\MonitorNanugi)의 "제거.cmd"를 실행합니다.
 
 [알아둘 점]
 - 동영상/게임 같은 전체화면은 모니터 전체를 덮습니다.

@@ -1,4 +1,4 @@
-// MonitorSplit
+// MonitorNanugi
 // 모니터 하나를 두 영역(세로 모니터는 위/아래, 가로 모니터는 좌/우)으로 나눠
 //  - 창을 최대화하면 해당 영역 안에서만 최대화되게 하고
 //  - Windows 작업표시줄이 없는 영역에는 간소화된 작업표시줄(실행 중인 앱 + 고정 앱)을 띄운다.
@@ -17,7 +17,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace MonitorSplit
+namespace MonitorNanugi
 {
     // ───────────────────────── Win32 구조체 ─────────────────────────
     [StructLayout(LayoutKind.Sequential)]
@@ -417,7 +417,7 @@ namespace MonitorSplit
     // ───────────────────────── 설정 ─────────────────────────
     class Config
     {
-        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MonitorSplit");
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MonitorNanugi");
         static readonly string FilePath = Path.Combine(Dir, "settings.ini");
 
         public bool Enabled = true;
@@ -428,11 +428,21 @@ namespace MonitorSplit
         // 고정 앱의 실행 대상 (일반 앱은 exe 자체, 스토어 앱은 shell:AppsFolder\AUMID)
         public Dictionary<string, string> LaunchTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        // 이전 이름(MonitorSplit) 시절의 설정 폴더
+        static readonly string LegacyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MonitorSplit");
+
         public static Config Load()
         {
             Config c = new Config();
             try
             {
+                // 이전 이름의 설정이 있고 새 설정이 없으면 그대로 옮겨 온다 (고정 앱 목록 유지)
+                string legacy = Path.Combine(LegacyDir, "settings.ini");
+                if (!File.Exists(FilePath) && File.Exists(legacy))
+                {
+                    Directory.CreateDirectory(Dir);
+                    File.Copy(legacy, FilePath);
+                }
                 if (File.Exists(FilePath))
                 {
                     foreach (string raw in File.ReadAllLines(FilePath, Encoding.UTF8))
@@ -472,7 +482,7 @@ namespace MonitorSplit
             {
                 Directory.CreateDirectory(Dir);
                 List<string> lines = new List<string>();
-                lines.Add("# MonitorSplit 설정");
+                lines.Add("# MonitorNanugi 설정");
                 lines.Add("enabled=" + (Enabled ? "1" : "0"));
                 lines.Add("# 비워 두면 가장 큰 모니터를 자동 선택 (예: \\\\.\\DISPLAY2)");
                 lines.Add("monitor=" + Monitor);
@@ -638,7 +648,7 @@ namespace MonitorSplit
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Back;
             DoubleBuffered = true;
-            Text = "MonitorSplit 작업표시줄";
+            Text = "MonitorNanugi 작업표시줄";
             tip.ShowAlways = true;
             tip.InitialDelay = 350;
         }
@@ -887,7 +897,7 @@ namespace MonitorSplit
             TopMost = true;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Color.FromArgb(76, 160, 255);
-            Text = "MonitorSplit 경계선";
+            Text = "MonitorNanugi 경계선";
         }
 
         protected override CreateParams CreateParams
@@ -927,7 +937,7 @@ namespace MonitorSplit
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Color.FromArgb(40, 110, 220);
-            Text = "MonitorSplit 미리보기";
+            Text = "MonitorNanugi 미리보기";
             DoubleBuffered = true;
         }
 
@@ -1060,9 +1070,10 @@ namespace MonitorSplit
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             Application.ApplicationExit += delegate { Shutdown(); };
 
+            MigrateLegacyAutoStart();
             if (cfg.Enabled) Enable(true); else UpdateTray();
             if (!hotkey.Registered)
-                tray.ShowBalloonTip(3000, "모니터 분할", "Ctrl+Alt+S 단축키를 등록하지 못했습니다. 트레이 아이콘으로 켜고 끄세요.", ToolTipIcon.Warning);
+                tray.ShowBalloonTip(3000, "모니터 나누기", "Ctrl+Alt+S 단축키를 등록하지 못했습니다. 트레이 아이콘으로 켜고 끄세요.", ToolTipIcon.Warning);
         }
 
         static void SafeRun(MethodInvoker a)
@@ -1103,7 +1114,7 @@ namespace MonitorSplit
             tick.Start();
             UpdateTray();
             if (notify)
-                tray.ShowBalloonTip(1500, "모니터 분할 켜짐", layout.Monitor.Device + " 를 " + (layout.Stacked ? "위/아래" : "좌/우") + "로 나눴습니다. (Ctrl+Alt+S)", ToolTipIcon.Info);
+                tray.ShowBalloonTip(1500, "모니터 나누기 켜짐", layout.Monitor.Device + " 를 " + (layout.Stacked ? "위/아래" : "좌/우") + "로 나눴습니다. (Ctrl+Alt+S)", ToolTipIcon.Info);
         }
 
         void Disable(bool notify)
@@ -1116,7 +1127,7 @@ namespace MonitorSplit
             HideOverlays();
             pending.Clear(); pendingMoves.Clear();
             UpdateTray();
-            if (notify) tray.ShowBalloonTip(1500, "모니터 분할 꺼짐", "원래 모니터 하나로 돌아갔습니다.", ToolTipIcon.Info);
+            if (notify) tray.ShowBalloonTip(1500, "모니터 나누기 꺼짐", "원래 모니터 하나로 돌아갔습니다.", ToolTipIcon.Info);
         }
 
         void UnhookAll()
@@ -1772,7 +1783,7 @@ namespace MonitorSplit
                 if (trayIconHandle != IntPtr.Zero) W.DestroyIcon(trayIconHandle);
                 trayIconHandle = hIcon;
             }
-            tray.Text = enabled ? "모니터 분할: 켜짐 (Ctrl+Alt+S)" : "모니터 분할: 꺼짐 (Ctrl+Alt+S)";
+            tray.Text = enabled ? "모니터 나누기: 켜짐 (Ctrl+Alt+S)" : "모니터 나누기: 꺼짐 (Ctrl+Alt+S)";
         }
 
         void BuildTrayMenu()
@@ -1835,19 +1846,34 @@ namespace MonitorSplit
         }
 
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        // 이전 이름(MonitorSplit)으로 자동 실행이 등록돼 있으면 새 이름으로 바꿔 등록한다
+        void MigrateLegacyAutoStart()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (k == null || k.GetValue("MonitorSplit") == null) return;
+                    k.DeleteValue("MonitorSplit", false);
+                    k.SetValue("MonitorNanugi", "\"" + Application.ExecutablePath + "\"");
+                }
+            }
+            catch (Exception ex) { Config.Log(ex.ToString()); }
+        }
         bool AutoStart
         {
             get
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
-                    return k != null && k.GetValue("MonitorSplit") != null;
+                    return k != null && k.GetValue("MonitorNanugi") != null;
             }
             set
             {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
-                    if (value) k.SetValue("MonitorSplit", "\"" + Application.ExecutablePath + "\"");
-                    else k.DeleteValue("MonitorSplit", false);
+                    if (value) k.SetValue("MonitorNanugi", "\"" + Application.ExecutablePath + "\"");
+                    else k.DeleteValue("MonitorNanugi", false);
                 }
             }
         }
@@ -1859,11 +1885,11 @@ namespace MonitorSplit
         static void Main()
         {
             bool created;
-            using (Mutex m = new Mutex(true, "Local\\MonitorSplit_SingleInstance", out created))
+            using (Mutex m = new Mutex(true, "Local\\MonitorNanugi_SingleInstance", out created))
             {
                 if (!created)
                 {
-                    MessageBox.Show("모니터 분할 프로그램이 이미 실행 중입니다. 트레이 아이콘을 확인하세요.", "모니터 분할");
+                    MessageBox.Show("모니터 나누기 프로그램이 이미 실행 중입니다. 트레이 아이콘을 확인하세요.", "모니터 나누기");
                     return;
                 }
                 Application.EnableVisualStyles();
