@@ -107,6 +107,7 @@ namespace MonitorNanugi
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT val, int size);
         [DllImport("user32.dll")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
+        [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
         [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder sb, ref int size);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
@@ -1036,8 +1037,9 @@ namespace MonitorNanugi
         readonly Dictionary<IntPtr, RECT> fakeMax = new Dictionary<IntPtr, RECT>();   // hwnd → 원래 복원 위치(작업 영역 좌표)
         readonly Dictionary<IntPtr, int> fakeRegion = new Dictionary<IntPtr, int>();
         readonly HashSet<string> stubbornExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        class PendingVerify { public IntPtr Hwnd; public int Region; public DateTime Due; }
+        class PendingVerify { public IntPtr Hwnd; public int Region; public DateTime Due; public RECT PreFrame; }
         readonly List<PendingVerify> verifies = new List<PendingVerify>();
+        IntPtr correcting = IntPtr.Zero;   // PlaceFrameExact 로 보정 중인 창 (그동안 이벤트로 다시 옮기지 않음)
         readonly System.Windows.Forms.Timer verifyTimer = new System.Windows.Forms.Timer();
 
         // 창 끌기(이동) 상태: 다른 영역으로 넘어가면 미리보기를 띄우고, 놓으면 그 영역에 최대화
@@ -1101,6 +1103,7 @@ namespace MonitorNanugi
         {
             layout = SplitLayout.Compute(cfg.Monitor, cfg.OwnTaskbar);
             if (layout == null) return;
+            if (Debug) Config.Log("enable " + layout.Monitor.Device + " work=" + layout.Work + " r0=" + layout.RegionWork[0] + " r1=" + layout.RegionWork[1]);
             enabled = true;
             cfg.Enabled = true; cfg.Save();
 
@@ -1195,7 +1198,7 @@ namespace MonitorNanugi
             HashSet<IntPtr> moved = new HashSet<IntPtr>();
             foreach (KeyValuePair<IntPtr, int> m in moves)
             {
-                PlaceFrame(m.Key, layout.RegionWork[m.Value]);
+                PlaceFrameExact(m.Key, layout.RegionWork[m.Value]);
                 if (fakeRegion.ContainsKey(m.Key)) fakeRegion[m.Key] = m.Value;
                 moved.Add(m.Key);
             }
@@ -1279,6 +1282,41 @@ namespace MonitorNanugi
                 W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_NOOWNERZORDER | W.SWP_ASYNCWINDOWPOS);
         }
 
+        // PlaceFrame 의 동기 버전. 결과를 재서 어긋나면 고쳐 가며 다시 놓는다.
+        // 시스템 DPI 인식(또는 DPI 미인식) 앱은 창의 투명 테두리가 배율이 다른 옆 모니터에 걸치면
+        // Windows가 좌표를 모서리마다 다른 배율로 환산해 크기·위치가 틀어진다(Notepad++ 등).
+        // 변환 결과가 거의 선형이므로 가장자리마다 할선법으로 몇 번 보정하면 맞춰진다.
+        static bool PlaceFrameExact(IntPtr h, RECT area)
+        {
+            RECT cur = Win.Rect(h), f = Win.Frame(h);
+            int dl = f.Left - cur.Left, dt = f.Top - cur.Top, dr = cur.Right - f.Right, db = cur.Bottom - f.Bottom;
+            int[] want = { area.Left - dl, area.Top - dt, area.Right + dr, area.Bottom + db };
+            int[] req = (int[])want.Clone();
+            int[] prevReq = null, prevAct = null;
+            const uint flags = W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_NOOWNERZORDER;
+            for (int k = 0; k < 6; k++)
+            {
+                if (W.IsHungAppWindow(h)) return false;
+                W.SetWindowPos(h, IntPtr.Zero, req[0], req[1], req[2] - req[0], req[3] - req[1], flags);
+                if (Near(Win.Frame(h), area)) return true;
+                RECT a = Win.Rect(h);
+                int[] act = { a.Left, a.Top, a.Right, a.Bottom };
+                int[] next = new int[4];
+                for (int e = 0; e < 4; e++)
+                {
+                    double slope = 1;
+                    if (prevReq != null && Math.Abs(req[e] - prevReq[e]) >= 3)
+                    {
+                        double s = (double)(act[e] - prevAct[e]) / (req[e] - prevReq[e]);
+                        if (s > 0.3 && s < 3) slope = s;
+                    }
+                    next[e] = req[e] + (int)Math.Round((want[e] - act[e]) / slope);
+                }
+                prevReq = req; prevAct = act; req = next;
+            }
+            return Near(Win.Frame(h), area);
+        }
+
         bool Throttle(IntPtr h)
         {
             List<DateTime> hist;
@@ -1296,6 +1334,9 @@ namespace MonitorNanugi
         {
             RECT f = Win.Frame(h);
             if (MatchedRegion(f) >= 0) return false;      // 이미 영역에 맞춰져 있음
+            // 방금 옮긴 창은 확인(ProcessVerifies)이 끝날 때까지 다시 옮기지 않는다 (보정과 충돌 방지)
+            if (h == correcting) return false;
+            foreach (PendingVerify pv in verifies) if (pv.Hwnd == h) return false;
             // 가짜 최대화 상태에서 사용자가 다시 최대화를 누름 → 원래 크기로 복원 (최대화/복원 토글)
             if (fakeMax.ContainsKey(h)) { RestoreFromFake(h); return true; }
             int r = forceRegion >= 0 ? forceRegion : TargetRegionForMaximize(h);
@@ -1310,7 +1351,7 @@ namespace MonitorNanugi
             PlaceFrame(h, layout.RegionWork[r]);
             // 적용됐는지 잠시 뒤 확인 → 거부하는 앱이면 가짜 최대화로 전환
             PendingVerify v = new PendingVerify();
-            v.Hwnd = h; v.Region = r; v.Due = DateTime.Now.AddMilliseconds(250);
+            v.Hwnd = h; v.Region = r; v.Due = DateTime.Now.AddMilliseconds(250); v.PreFrame = f;
             verifies.Add(v);
             verifyTimer.Start();
             return true;
@@ -1325,7 +1366,18 @@ namespace MonitorNanugi
                 if (v.Due > now) continue;
                 verifies.RemoveAt(i);
                 if (!enabled || !W.IsWindow(v.Hwnd) || !W.IsZoomed(v.Hwnd) || W.IsIconic(v.Hwnd)) continue;
-                if (MatchedRegion(Win.Frame(v.Hwnd)) >= 0) continue;   // 정상 적용됨
+                RECT now2 = Win.Frame(v.Hwnd);
+                if (MatchedRegion(now2) >= 0) continue;   // 정상 적용됨
+                // 움직이긴 했는데 엉뚱한 곳에 놓였으면(DPI 환산 어긋남) 보정해서 다시 놓는다
+                if (!Near(now2, v.PreFrame))
+                {
+                    correcting = v.Hwnd;
+                    bool ok;
+                    try { ok = PlaceFrameExact(v.Hwnd, layout.RegionWork[v.Region]); }
+                    finally { correcting = IntPtr.Zero; }
+                    if (Debug) Config.Log("correct " + v.Hwnd.ToInt64() + " ok=" + ok + " frame=" + Win.Frame(v.Hwnd));
+                    if (ok) continue;
+                }
                 string exe = Win.ExePath(v.Hwnd);
                 if (exe != null) stubbornExes.Add(exe);
                 if (Debug) Config.Log("stubborn " + exe + " → 가짜 최대화");
@@ -1353,11 +1405,8 @@ namespace MonitorNanugi
             wp.ptMinPosition.X = -1; wp.ptMinPosition.Y = -1;
             wp.rcNormalPosition = ToWorkspace(area, layout.WorkspaceOffset);
             W.SetWindowPlacement(h, ref wp);
-            // 복원 상태의 투명 테두리 두께를 다시 재서 보이는 테두리를 정확히 맞춘다
-            RECT cur = Win.Rect(h), f = Win.Frame(h);
-            int dl = f.Left - cur.Left, dt = f.Top - cur.Top, dr = cur.Right - f.Right, db = cur.Bottom - f.Bottom;
-            W.SetWindowPos(h, IntPtr.Zero, area.Left - dl, area.Top - dt, area.Width + dl + dr, area.Height + dt + db,
-                W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_NOOWNERZORDER);
+            // 복원 상태의 투명 테두리 두께를 다시 재서 보이는 테두리를 정확히 맞춘다 (DPI 환산 어긋남도 보정)
+            PlaceFrameExact(h, area);
             fakeMax[h] = original;
             fakeRegion[h] = region;
             if (Debug) Config.Log("fake max " + h.ToInt64() + " region=" + region + " original=" + original + " now=" + Win.Rect(h));
@@ -1395,7 +1444,9 @@ namespace MonitorNanugi
         // 분할을 끌 때: 영역 크기로 최대화된 창을 모니터 전체 최대화로 되돌린다
         void RestoreFullMaximize(IntPtr h)
         {
-            if (MatchedRegion(Win.Frame(h)) >= 0) PlaceFrame(h, layout.Work);
+            if (MatchedRegion(Win.Frame(h)) < 0) return;
+            bool ok = PlaceFrameExact(h, layout.Work);
+            if (Debug) Config.Log("full max " + h.ToInt64() + " ok=" + ok + " frame=" + Win.Frame(h) + " work=" + layout.Work);
         }
 
         // 분할을 끌 때: 대상 모니터의 모든 창에 대해 원래대로 되돌린다
