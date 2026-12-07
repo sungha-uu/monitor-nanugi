@@ -108,6 +108,11 @@ namespace MonitorNanugi
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT val, int size);
         [DllImport("user32.dll")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
         [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
+        [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr ctx);
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref RECT r, uint flags);
         [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder sb, ref int size);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
@@ -1291,9 +1296,12 @@ namespace MonitorNanugi
             RECT cur = Win.Rect(h), f = Win.Frame(h);
             int dl = f.Left - cur.Left, dt = f.Top - cur.Top, dr = cur.Right - f.Right, db = cur.Bottom - f.Bottom;
             int[] want = { area.Left - dl, area.Top - dt, area.Right + dr, area.Bottom + db };
+            const uint flags = W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_NOOWNERZORDER;
+            if (W.IsHungAppWindow(h)) return false;
+            // 1차: DPI 가상화되는 앱이면 그 앱의 논리 좌표로 직접 놓는다 (Windows의 환산을 거치지 않음)
+            if (PlaceLogical(h, area, want, flags) && Near(Win.Frame(h), area)) return true;
             int[] req = (int[])want.Clone();
             int[] prevReq = null, prevAct = null;
-            const uint flags = W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_NOOWNERZORDER;
             for (int k = 0; k < 6; k++)
             {
                 if (W.IsHungAppWindow(h)) return false;
@@ -1315,6 +1323,36 @@ namespace MonitorNanugi
                 prevReq = req; prevAct = act; req = next;
             }
             return Near(Win.Frame(h), area);
+        }
+
+        // 시스템 DPI 인식·DPI 미인식 창은 모니터 배율과 창 배율이 다르면 Windows가 좌표를 가상화한다.
+        // 이 창의 논리 좌표는 모니터 왼쪽 위를 기준으로 (모니터 배율 / 창 배율)만큼 줄어든 좌표이므로,
+        // 우리 스레드를 그 창과 같은 DPI 인식 모드로 바꾼 뒤 논리 좌표로 놓으면 환산 오차 없이 놓인다.
+        static bool IsDpiVirtualized(IntPtr h)
+        {
+            IntPtr ctx = W.GetWindowDpiAwarenessContext(h);
+            return ctx != IntPtr.Zero && W.GetAwarenessFromDpiAwarenessContext(ctx) != 2;
+        }
+
+        static bool PlaceLogical(IntPtr h, RECT area, int[] want, uint flags)
+        {
+            IntPtr ctx = W.GetWindowDpiAwarenessContext(h);
+            if (ctx == IntPtr.Zero || W.GetAwarenessFromDpiAwarenessContext(ctx) == 2) return false;   // 모니터별 인식 앱은 필요 없음
+            uint wdpi = W.GetDpiForWindow(h);
+            IntPtr hm = W.MonitorFromRect(ref area, W.MONITOR_DEFAULTTONEAREST);
+            MonitorDesc mon = null;
+            foreach (MonitorDesc m in Monitors.All()) if (m.Handle == hm) mon = m;
+            // 배율이 같아도(s=1) 필요하다: 창 모서리가 배율이 다른 옆 모니터에 걸치면 그 모서리만 다르게 환산되기 때문
+            if (mon == null || wdpi == 0) return false;
+            double s = (double)mon.Dpi / wdpi;
+            int ox = mon.Bounds.Left, oy = mon.Bounds.Top;
+            int l = ox + (int)Math.Round((want[0] - ox) / s), t = oy + (int)Math.Round((want[1] - oy) / s);
+            int r = ox + (int)Math.Round((want[2] - ox) / s), b = oy + (int)Math.Round((want[3] - oy) / s);
+            IntPtr old = W.SetThreadDpiAwarenessContext(ctx);
+            try { W.SetWindowPos(h, IntPtr.Zero, l, t, r - l, b - t, flags); }
+            finally { W.SetThreadDpiAwarenessContext(old); }
+            if (Debug) Config.Log("logical place " + h.ToInt64() + " scale=" + s + " → frame=" + Win.Frame(h) + " area=" + area);
+            return true;
         }
 
         bool Throttle(IntPtr h)
@@ -1348,6 +1386,15 @@ namespace MonitorNanugi
                 return true;
             }
             if (Debug) Config.Log("adjust " + h.ToInt64() + " frame=" + f + " region=" + r + " target=" + layout.RegionWork[r]);
+            // DPI 가상화 앱은 처음부터 논리 좌표로 정확히 놓는다
+            if (IsDpiVirtualized(h))
+            {
+                correcting = h;
+                bool ok;
+                try { ok = PlaceFrameExact(h, layout.RegionWork[r]); }
+                finally { correcting = IntPtr.Zero; }
+                if (ok) return true;
+            }
             PlaceFrame(h, layout.RegionWork[r]);
             // 적용됐는지 잠시 뒤 확인 → 거부하는 앱이면 가짜 최대화로 전환
             PendingVerify v = new PendingVerify();

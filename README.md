@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File make_package.ps1   # dist\MonitorNanugi
 - `SetWinEventHook`으로 창 위치 변경, 표시, 끌기 시작·끝 이벤트를 감시합니다. 다른 프로세스에 DLL을 주입하지 않습니다.
 - 최대화된 창의 보이는 테두리(`DWMWA_EXTENDED_FRAME_BOUNDS`)를 영역의 작업 영역에 맞춥니다. 최대화 상태는 유지합니다.
 - 크로미엄 계열(엣지, 크롬, Electron 앱)은 최대화 상태에서 외부의 크기 변경을 거부합니다. 이런 앱은 자동으로 감지해, 최대화를 풀고 영역에 딱 맞추는 방식으로 처리합니다. 최대화 버튼을 한 번 더 누르면 원래 크기로 돌아갑니다.
-- 시스템 DPI 인식 앱(Notepad++ 등)은 창 테두리가 배율이 다른 옆 모니터에 걸치면, Windows의 좌표 환산이 어긋나 엉뚱한 크기로 놓입니다. 이런 경우 결과를 재서 몇 번 보정해 다시 놓습니다.
+- 시스템 DPI 인식 앱(Notepad++ 등)은 창 테두리가 배율이 다른 옆 모니터에 걸치면, Windows의 좌표 환산이 어긋나 엉뚱한 크기로 놓입니다. 이런 앱은 창의 DPI 인식 모드로 자동 구분합니다. 앱이 쓰는 논리 좌표로 직접 놓아서 환산을 거치지 않습니다.
 - 간소화 작업표시줄의 아이콘은 Windows 작업표시줄과 같은 방식(`IShellItemImageFactory`)으로 가져옵니다.
 
 ## 한계
