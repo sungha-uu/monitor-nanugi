@@ -1,5 +1,6 @@
 ﻿# MonitorNanugi 배포용 ZIP 생성
-# 결과: Scripts\monitor_split\dist\MonitorNanugi_Setup_v<버전>.zip (버전은 VERSION 파일)
+# 결과: Scripts\monitor_split\dist\MonitorNanugi_Setup.zip
+# ZIP 이름은 고정(최신 다운로드 링크 유지), 안의 폴더 이름에 버전을 붙인다: MonitorNanugi_v<버전> (버전은 VERSION 파일)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 & (Join-Path $here 'build.ps1')
@@ -13,14 +14,14 @@ foreach ($n in 'install.ps1', 'uninstall.ps1') {
 }
 
 $dist = Join-Path $here 'dist'
-$stage = Join-Path $dist 'MonitorNanugi'
+$version = (Get-Content (Join-Path $here 'VERSION') -TotalCount 1).Trim()
+$stage = Join-Path $dist ("MonitorNanugi_v$version")
 Remove-Item $dist -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $here 'bin\MonitorNanugi.exe') $stage
 Copy-Item (Join-Path $pkg '*') $stage
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$version = (Get-Content (Join-Path $here 'VERSION') -TotalCount 1).Trim()
-$zip = Join-Path $dist ("MonitorNanugi_Setup_v$version.zip")
+$zip = Join-Path $dist 'MonitorNanugi_Setup.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true, [Text.Encoding]::UTF8)
 Write-Host "패키지 완료: $zip"

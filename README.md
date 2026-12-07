@@ -9,7 +9,7 @@
 
 ## 다운로드 및 설치
 
-1. [Releases](../../releases/latest)에서 `MonitorNanugi_Setup_v<버전>.zip`을 받습니다.
+1. [Releases](../../releases/latest)에서 `MonitorNanugi_Setup.zip`을 받습니다. 압축을 풀면 버전이 붙은 폴더(`MonitorNanugi_v<버전>`)가 나옵니다.
 2. 압축을 풀고 `설치.cmd`를 더블클릭합니다.
    - 서명되지 않은 프로그램이라 Windows "PC 보호" 창이 뜰 수 있습니다. "추가 정보"를 누른 뒤 "실행"을 누르세요.
    - 관리자 권한 없이 현재 사용자 계정에만 설치됩니다(`%LOCALAPPDATA%\Programs\MonitorNanugi`).
@@ -49,7 +49,7 @@ Windows에 기본으로 들어 있는 .NET Framework 4 C# 컴파일러만 사용
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1          # bin\MonitorNanugi.exe
-powershell -ExecutionPolicy Bypass -File make_package.ps1   # dist\MonitorNanugi_Setup_v<버전>.zip (버전은 VERSION 파일)
+powershell -ExecutionPolicy Bypass -File make_package.ps1   # dist\MonitorNanugi_Setup.zip (안의 폴더 이름에 VERSION 파일의 버전이 붙음)
 ```
 
 ## 동작 원리
