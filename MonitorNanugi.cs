@@ -1299,7 +1299,7 @@ namespace MonitorNanugi
             const uint flags = W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_NOOWNERZORDER;
             if (W.IsHungAppWindow(h)) return false;
             // 1차: DPI 가상화되는 앱이면 그 앱의 논리 좌표로 직접 놓는다 (Windows의 환산을 거치지 않음)
-            if (PlaceLogical(h, area, want, flags) && Near(Win.Frame(h), area)) return true;
+            if (PlaceLogical(h, area, want, flags)) return true;
             int[] req = (int[])want.Clone();
             int[] prevReq = null, prevAct = null;
             for (int k = 0; k < 6; k++)
@@ -1325,9 +1325,9 @@ namespace MonitorNanugi
             return Near(Win.Frame(h), area);
         }
 
-        // 시스템 DPI 인식·DPI 미인식 창은 모니터 배율과 창 배율이 다르면 Windows가 좌표를 가상화한다.
-        // 이 창의 논리 좌표는 모니터 왼쪽 위를 기준으로 (모니터 배율 / 창 배율)만큼 줄어든 좌표이므로,
-        // 우리 스레드를 그 창과 같은 DPI 인식 모드로 바꾼 뒤 논리 좌표로 놓으면 환산 오차 없이 놓인다.
+        // 시스템 DPI 인식·DPI 미인식 창은 Windows가 좌표를 가상화한다(그 앱은 논리 좌표로 본다).
+        // 우리 스레드를 그 창과 같은 DPI 인식 모드로 바꾸고 논리 좌표로 놓으면, 모서리마다 다르게 환산되는 문제를 피한다.
+        // 논리↔물리 변환은 모니터 배치에 따라 달라 계산으로 추정하지 않고, 같은 창의 사각형을 두 모드로 읽어 실측한다.
         static bool IsDpiVirtualized(IntPtr h)
         {
             IntPtr ctx = W.GetWindowDpiAwarenessContext(h);
@@ -1338,21 +1338,57 @@ namespace MonitorNanugi
         {
             IntPtr ctx = W.GetWindowDpiAwarenessContext(h);
             if (ctx == IntPtr.Zero || W.GetAwarenessFromDpiAwarenessContext(ctx) == 2) return false;   // 모니터별 인식 앱은 필요 없음
-            uint wdpi = W.GetDpiForWindow(h);
-            IntPtr hm = W.MonitorFromRect(ref area, W.MONITOR_DEFAULTTONEAREST);
-            MonitorDesc mon = null;
-            foreach (MonitorDesc m in Monitors.All()) if (m.Handle == hm) mon = m;
-            // 배율이 같아도(s=1) 필요하다: 창 모서리가 배율이 다른 옆 모니터에 걸치면 그 모서리만 다르게 환산되기 때문
-            if (mon == null || wdpi == 0) return false;
-            double s = (double)mon.Dpi / wdpi;
-            int ox = mon.Bounds.Left, oy = mon.Bounds.Top;
-            int l = ox + (int)Math.Round((want[0] - ox) / s), t = oy + (int)Math.Round((want[1] - oy) / s);
-            int r = ox + (int)Math.Round((want[2] - ox) / s), b = oy + (int)Math.Round((want[3] - oy) / s);
+            // 배율이 같아도 필요하다: 창 모서리가 배율이 다른 옆 모니터에 걸치면 그 모서리만 다르게 환산되기 때문
+            int[] req = null;
+            double[] slope = new double[4];   // 논리 좌표 1 변화당 물리 좌표 변화 (가장자리별)
+            int[] prevReq = null, prevAct = null;
+            for (int k = 0; k < 4; k++)
+            {
+                if (W.IsHungAppWindow(h)) return false;
+                RECT P = Win.Rect(h), L = LogicalRect(h, ctx);
+                if (req == null)
+                {
+                    // 현재 창의 물리·논리 사각형으로 축마다 1차 변환식(논리 = a·물리 + b)을 구한다
+                    double ax = P.Width > 0 ? (double)L.Width / P.Width : 1, ay = P.Height > 0 ? (double)L.Height / P.Height : 1;
+                    if (ax <= 0.2 || ax >= 5) ax = 1;
+                    if (ay <= 0.2 || ay >= 5) ay = 1;
+                    double bx = L.Left - ax * P.Left, by = L.Top - ay * P.Top;
+                    req = new int[] {
+                        (int)Math.Round(ax * want[0] + bx), (int)Math.Round(ay * want[1] + by),
+                        (int)Math.Round(ax * want[2] + bx), (int)Math.Round(ay * want[3] + by) };
+                    slope[0] = slope[2] = 1 / ax; slope[1] = slope[3] = 1 / ay;
+                    if (Debug) Config.Log("logical map " + h.ToInt64() + " phys=" + P + " logical=" + L + " a=(" + ax + "," + ay + ")");
+                }
+                IntPtr old = W.SetThreadDpiAwarenessContext(ctx);
+                try { W.SetWindowPos(h, IntPtr.Zero, req[0], req[1], req[2] - req[0], req[3] - req[1], flags); }
+                finally { W.SetThreadDpiAwarenessContext(old); }
+                RECT f = Win.Frame(h);
+                if (Debug) Config.Log("logical place #" + k + " " + h.ToInt64() + " req=(" + req[0] + "," + req[1] + ")-(" + req[2] + "," + req[3] + ") → frame=" + f + " area=" + area);
+                if (Near(f, area)) return true;
+                // 어긋났으면 가장자리마다 할선법으로 논리 좌표를 보정한다
+                RECT a = Win.Rect(h);
+                int[] act = { a.Left, a.Top, a.Right, a.Bottom };
+                int[] next = new int[4];
+                for (int e = 0; e < 4; e++)
+                {
+                    if (prevReq != null && Math.Abs(req[e] - prevReq[e]) >= 3)
+                    {
+                        double s = (double)(act[e] - prevAct[e]) / (req[e] - prevReq[e]);
+                        if (s > 0.2 && s < 5) slope[e] = s;
+                    }
+                    next[e] = req[e] + (int)Math.Round((want[e] - act[e]) / slope[e]);
+                }
+                prevReq = req; prevAct = act; req = next;
+            }
+            return Near(Win.Frame(h), area);
+        }
+
+        // 창 자신의 DPI 인식 모드로 읽은 창 사각형 (그 앱이 보는 논리 좌표)
+        static RECT LogicalRect(IntPtr h, IntPtr ctx)
+        {
             IntPtr old = W.SetThreadDpiAwarenessContext(ctx);
-            try { W.SetWindowPos(h, IntPtr.Zero, l, t, r - l, b - t, flags); }
+            try { return Win.Rect(h); }
             finally { W.SetThreadDpiAwarenessContext(old); }
-            if (Debug) Config.Log("logical place " + h.ToInt64() + " scale=" + s + " → frame=" + Win.Frame(h) + " area=" + area);
-            return true;
         }
 
         bool Throttle(IntPtr h)
